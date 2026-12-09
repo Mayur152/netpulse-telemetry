@@ -36,7 +36,7 @@ import {
 } from "recharts";
 
 const API_BASE = "http://127.0.0.1:8000";
-const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120 };
+const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120, enabled: true };
 
 export default function App() {
   const [metrics, setMetrics] = useState(null);
@@ -109,7 +109,7 @@ export default function App() {
 
     fetch(`${API_BASE}/api/thresholds`)
       .then((res) => res.json())
-      .then((data) => setThresholds(data))
+      .then((data) => setThresholds({ ...DEFAULT_THRESHOLDS, ...data }))
       .catch(() => {});
 
     fetch(`${API_BASE}/api/webhook`)
@@ -209,7 +209,6 @@ export default function App() {
   const handleTestWebhook = async () => {
     setTestingWebhook(true);
     try {
-      // Save current input first before testing
       await fetch(`${API_BASE}/api/webhook`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -233,6 +232,36 @@ export default function App() {
     }
   };
 
+  const handleToggleAlerts = async () => {
+    const nextEnabled = !thresholds.enabled;
+    const nextConfig = { ...thresholds, enabled: nextEnabled };
+    setThresholds(nextConfig);
+    try {
+      const res = await fetch(`${API_BASE}/api/thresholds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cpu: Number(nextConfig.cpu),
+          memory: Number(nextConfig.memory),
+          dns_ms: Number(nextConfig.dns_ms),
+          enabled: nextEnabled,
+        }),
+      });
+      if (res.ok) {
+        showToast(
+          "success",
+          nextEnabled
+            ? "Incident alert logging enabled."
+            : "Incident alert logging paused (OFF)."
+        );
+      } else {
+        showToast("error", "Failed to toggle alert logging.");
+      }
+    } catch {
+      showToast("error", "Network error toggling alert logging.");
+    }
+  };
+
   const handleSaveThresholds = async (e) => {
     e.preventDefault();
     setSavingThresholds(true);
@@ -244,6 +273,7 @@ export default function App() {
           cpu: Number(thresholds.cpu),
           memory: Number(thresholds.memory),
           dns_ms: Number(thresholds.dns_ms),
+          enabled: Boolean(thresholds.enabled),
         }),
       });
       if (res.ok) {
@@ -260,14 +290,15 @@ export default function App() {
 
   const handleResetThresholds = async () => {
     setSavingThresholds(true);
+    const resetPayload = { ...DEFAULT_THRESHOLDS, enabled: Boolean(thresholds.enabled) };
     try {
       const res = await fetch(`${API_BASE}/api/thresholds`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(DEFAULT_THRESHOLDS),
+        body: JSON.stringify(resetPayload),
       });
       if (res.ok) {
-        setThresholds(DEFAULT_THRESHOLDS);
+        setThresholds(resetPayload);
         showToast("success", "Rules reset to defaults (CPU 80%, RAM 85%, DNS 120ms).");
       } else {
         showToast("error", "Failed to reset rules.");
@@ -501,28 +532,67 @@ export default function App() {
             </div>
           </div>
 
-          {/* Live Alert Thresholds Bar */}
+          {/* Live Alert Thresholds Bar with ON/OFF Toggle */}
           <form
             onSubmit={handleSaveThresholds}
             className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
           >
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-indigo-400" />
+            <div className="flex items-center gap-3">
+              <Sliders
+                className={`w-4 h-4 transition-colors ${
+                  thresholds.enabled ? "text-indigo-400" : "text-slate-500"
+                }`}
+              />
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Incident Alert Thresholds (Auto-Logged to SQLite)
               </span>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={thresholds.enabled}
+                onClick={handleToggleAlerts}
+                title={
+                  thresholds.enabled
+                    ? "Alert logging is ON — click to pause"
+                    : "Alert logging is OFF — click to resume"
+                }
+                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all cursor-pointer ${
+                  thresholds.enabled
+                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                    : "bg-slate-950 border-slate-700 text-slate-400"
+                }`}
+              >
+                <span
+                  className={`w-7 h-3.5 flex items-center rounded-full p-0.5 transition-colors ${
+                    thresholds.enabled ? "bg-emerald-500" : "bg-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`bg-white w-2.5 h-2.5 rounded-full shadow transform transition-transform ${
+                      thresholds.enabled ? "translate-x-3.5" : "translate-x-0"
+                    }`}
+                  />
+                </span>
+                <span>{thresholds.enabled ? "ON" : "OFF"}</span>
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div
+              className={`flex flex-wrap items-center gap-3 text-xs transition-opacity ${
+                thresholds.enabled ? "opacity-100" : "opacity-45"
+              }`}
+            >
               <label className="flex items-center gap-1.5 text-slate-400">
                 <span>CPU &gt;</span>
                 <input
                   type="number"
                   min="1"
                   max="100"
+                  disabled={!thresholds.enabled}
                   value={thresholds.cpu}
                   onChange={(e) => setThresholds({ ...thresholds, cpu: e.target.value })}
-                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500 disabled:cursor-not-allowed"
                 />
                 <span>%</span>
               </label>
@@ -533,9 +603,10 @@ export default function App() {
                   type="number"
                   min="1"
                   max="100"
+                  disabled={!thresholds.enabled}
                   value={thresholds.memory}
                   onChange={(e) => setThresholds({ ...thresholds, memory: e.target.value })}
-                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500 disabled:cursor-not-allowed"
                 />
                 <span>%</span>
               </label>
@@ -546,17 +617,18 @@ export default function App() {
                   type="number"
                   min="1"
                   max="5000"
+                  disabled={!thresholds.enabled}
                   value={thresholds.dns_ms}
                   onChange={(e) => setThresholds({ ...thresholds, dns_ms: e.target.value })}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500 disabled:cursor-not-allowed"
                 />
                 <span>ms</span>
               </label>
 
               <button
                 type="submit"
-                disabled={savingThresholds}
-                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer transition-colors"
+                disabled={savingThresholds || !thresholds.enabled}
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium cursor-pointer transition-colors"
               >
                 {savingThresholds ? "Saving..." : "Apply Rules"}
               </button>
@@ -564,9 +636,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleResetThresholds}
-                disabled={savingThresholds}
+                disabled={savingThresholds || !thresholds.enabled}
                 title="Reset thresholds to defaults (80% CPU / 85% RAM / 120ms DNS)"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-700 font-medium cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 disabled:opacity-50 text-slate-300 border border-slate-700 font-medium cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
                 Clear Rules

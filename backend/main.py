@@ -16,6 +16,8 @@ from pydantic import BaseModel
 from collector import get_system_metrics
 from database import (
     init_db,
+    get_alerts_enabled,
+    set_alerts_enabled,
     get_webhook_config,
     save_webhook_config,
     record_telemetry_sample,
@@ -27,9 +29,18 @@ from database import (
 )
 
 
+thresholds = {
+    "cpu": 80.0,
+    "memory": 85.0,
+    "dns_ms": 120.0,
+    "enabled": True,
+}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    thresholds["enabled"] = get_alerts_enabled()
     yield
 
 
@@ -58,17 +69,12 @@ PROTECTED_PROCESS_NAMES = {
     "explorer.exe",
 }
 
-thresholds = {
-    "cpu": 80.0,
-    "memory": 85.0,
-    "dns_ms": 120.0,
-}
-
 
 class ThresholdConfig(BaseModel):
     cpu: float
     memory: float
     dns_ms: float
+    enabled: bool = True
 
 
 class WebhookConfig(BaseModel):
@@ -133,6 +139,9 @@ async def dispatch_webhooks_async(alerts: list[dict]):
 
 def persist_and_evaluate(snapshot: dict) -> list[dict]:
     record_telemetry_sample(snapshot)
+
+    if not thresholds["enabled"]:
+        return []
 
     triggered = []
     cpu_val = snapshot.get("cpu", {}).get("overall", 0.0)
@@ -205,6 +214,8 @@ def update_thresholds(config: ThresholdConfig):
     thresholds["cpu"] = config.cpu
     thresholds["memory"] = config.memory
     thresholds["dns_ms"] = config.dns_ms
+    thresholds["enabled"] = config.enabled
+    set_alerts_enabled(config.enabled)
     return {"status": "updated", "thresholds": thresholds}
 
 

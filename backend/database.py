@@ -49,6 +49,26 @@ def init_db():
     conn.close()
 
 
+def get_alerts_enabled() -> bool:
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM settings WHERE key = 'alerts_enabled'")
+    row = cursor.fetchone()
+    conn.close()
+    return (row[0] == "true") if row else True
+
+
+def set_alerts_enabled(enabled: bool):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('alerts_enabled', ?)",
+        ("true" if enabled else "false",),
+    )
+    conn.commit()
+    conn.close()
+
+
 def get_webhook_config() -> dict:
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
