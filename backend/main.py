@@ -16,8 +16,10 @@ from pydantic import BaseModel
 from collector import get_system_metrics
 
 from anomaly import TelemetryAnomalyDetector
+from metrics_exporter import format_prometheus_metrics
 
 _anomaly_detector = TelemetryAnomalyDetector()
+_latest_snapshot_cache: dict | None = None
 from database import (
     init_db,
     get_alerts_enabled,
@@ -200,6 +202,17 @@ def stop_anomaly():
     return _anomaly_detector.get_status_payload()
 
 
+
+@app.get("/metrics")
+async def prometheus_metrics():
+    snap = _latest_snapshot_cache
+    if snap is None:
+        snap = await asyncio.to_thread(get_system_metrics)
+        snap["anomaly"] = _anomaly_detector.score(snap)
+    body = format_prometheus_metrics(snap)
+    return PlainTextResponse(content=body, media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
 @app.get("/api/health")
 def health_check():
     return {"status": "online", "pid": os.getpid()}
@@ -345,7 +358,9 @@ async def telemetry_websocket(websocket: WebSocket):
             snapshot["history_enabled"] = history_state["enabled"]
             snapshot["new_alerts"] = triggered
 
+            global _latest_snapshot_cache
             snapshot["anomaly"] = _anomaly_detector.score(snapshot)
+            _latest_snapshot_cache = snapshot
             await websocket.send_json(snapshot)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:

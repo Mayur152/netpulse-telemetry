@@ -1,0 +1,74 @@
+{
+  "title": "NetPulse - Enterprise Observability & Anomaly Telemetry",
+  "uid": "netpulse-main",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "gauge",
+      "title": "CPU Utilization (%)",
+      "gridPos": {"h": 6, "w": 6, "x": 0, "y": 0},
+      "targets": [{"expr": "max(netpulse_cpu_usage_percent)", "refId": "A"}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}}
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Memory Utilization (%)",
+      "gridPos": {"h": 6, "w": 6, "x": 6, "y": 0},
+      "targets": [{"expr": "max(netpulse_memory_usage_percent)", "refId": "A"}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "DNS RTT Latency (ms)",
+      "gridPos": {"h": 6, "w": 6, "x": 12, "y": 0},
+      "targets": [{"expr": "max(netpulse_dns_rtt_ms)", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "Overall Anomaly Score (%)",
+      "gridPos": {"h": 6, "w": 6, "x": 18, "y": 0},
+      "targets": [{"expr": "max(netpulse_anomaly_overall_score)", "refId": "A"}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU & RAM History",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
+      "targets": [
+        {"expr": "max(netpulse_cpu_usage_percent)", "legendFormat": "CPU %", "refId": "A"},
+        {"expr": "max(netpulse_memory_usage_percent)", "legendFormat": "RAM %", "refId": "B"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Network Throughput (KB/s) & Packet Rate (PPS)",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
+      "targets": [
+        {"expr": "max(netpulse_network_download_kbps)", "legendFormat": "Download KB/s", "refId": "A"},
+        {"expr": "max(netpulse_network_upload_kbps)", "legendFormat": "Upload KB/s", "refId": "B"},
+        {"expr": "max(netpulse_dpi_packets_per_second)", "legendFormat": "Packets/sec", "refId": "C"}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Per-Parameter Anomaly Scores (%)",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 14},
+      "targets": [
+        {"expr": "max by (parameter) (netpulse_anomaly_parameter_score)", "legendFormat": "{{parameter}}", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}}
+    }
+  ]
+}

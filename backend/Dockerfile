@@ -1,10 +1,12 @@
-FROM python:3.12-slim
+﻿FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY collector.py main.py ./
+RUN apt-get update && apt-get install -y --no-install-recommends libpcap0.8 && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir fastapi uvicorn psutil websockets
+RUN pip install --no-cache-dir fastapi uvicorn psutil websockets scapy
+
+COPY . .
 
 EXPOSE 8000
 

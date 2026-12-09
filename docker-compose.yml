@@ -1,15 +1,37 @@
 ﻿services:
-  backend:
-    build: ./backend
+  netpulse-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: netpulse-api
     pid: host
     ports:
       - "8000:8000"
+    restart: unless-stopped
 
-  frontend:
-    build: ./frontend
-    container_name: netpulse-ui
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: netpulse-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
-      - "5173:5173"
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: netpulse-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=netpulse
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
     depends_on:
-      - backend
+      - prometheus
+    restart: unless-stopped

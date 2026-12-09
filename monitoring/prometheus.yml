@@ -1,0 +1,12 @@
+﻿global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "netpulse-container"
+    static_configs:
+      - targets: ["netpulse-api:8000"]
+
+  - job_name: "netpulse-windows-host"
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
