@@ -1,5 +1,16 @@
-import { useEffect, useState } from "react";
-import { Activity, Cpu, HardDrive, Wifi, Server, ArrowDown, ArrowUp } from "lucide-react";
+﻿import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  Cpu,
+  HardDrive,
+  Wifi,
+  Server,
+  ArrowDown,
+  ArrowUp,
+  Globe,
+  Search,
+  ArrowUpDown,
+} from "lucide-react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -15,7 +26,12 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [status, setStatus] = useState("Connecting...");
 
-useEffect(() => {
+  // Task Manager Table State
+  const [sortConfig, setSortConfig] = useState({ key: "cpu_percent", direction: "desc" });
+  const [searchQuery, setSearchQuery] = useState("");
+  const [rowLimit, setRowLimit] = useState(10); // 10 | 60
+
+  useEffect(() => {
     let ws;
     let reconnectTimer;
     let isMounted = true;
@@ -62,7 +78,6 @@ useEffect(() => {
       };
     };
 
-    // Small 100ms delay avoids React StrictMode's instant mount/unmount handshake abort
     const initTimer = setTimeout(connect, 100);
 
     return () => {
@@ -75,10 +90,56 @@ useEffect(() => {
     };
   }, []);
 
+  const handleSort = (key) => {
+    setSortConfig((prev) => ({
+      key,
+      direction: prev.key === key && prev.direction === "desc" ? "asc" : "desc",
+    }));
+  };
+
+  const displayedProcesses = useMemo(() => {
+    if (!metrics?.top_processes) return [];
+
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = query
+      ? metrics.top_processes.filter(
+          (p) =>
+            p.name.toLowerCase().includes(query) ||
+            String(p.pid).includes(query) ||
+            (p.dns_target && p.dns_target.toLowerCase().includes(query))
+        )
+      : metrics.top_processes;
+
+    const sorted = [...filtered].sort((a, b) => {
+      const valA = a[sortConfig.key] ?? 0;
+      const valB = b[sortConfig.key] ?? 0;
+
+      if (typeof valA === "string" && typeof valB === "string") {
+        return sortConfig.direction === "asc"
+          ? valA.localeCompare(valB)
+          : valB.localeCompare(valA);
+      }
+      return sortConfig.direction === "asc" ? valA - valB : valB - valA;
+    });
+
+    return sorted.slice(0, rowLimit);
+  }, [metrics, searchQuery, sortConfig, rowLimit]);
+
   const getSeverityColor = (val) => {
     if (val >= 90) return "text-rose-400 border-rose-500/40 bg-rose-500/10";
     if (val >= 75) return "text-amber-400 border-amber-500/40 bg-amber-500/10";
     return "text-emerald-400 border-emerald-500/40 bg-emerald-500/10";
+  };
+
+  const renderSortIcon = (key) => {
+    if (sortConfig.key !== key) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-600 inline ml-1" />;
+    }
+    return sortConfig.direction === "asc" ? (
+      <ArrowUp className="w-3 h-3 text-indigo-400 inline ml-1" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-indigo-400 inline ml-1" />
+    );
   };
 
   return (
@@ -113,7 +174,6 @@ useEffect(() => {
         <main className="max-w-7xl mx-auto mt-6 space-y-6">
           {/* Top 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* CPU Card */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
                 <span>CPU UTILIZATION</span>
@@ -127,7 +187,6 @@ useEffect(() => {
               </div>
             </div>
 
-            {/* RAM Card */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
                 <span>MEMORY (RAM)</span>
@@ -141,7 +200,6 @@ useEffect(() => {
               </div>
             </div>
 
-            {/* Live Throughput Card */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
                 <span>LIVE THROUGHPUT</span>
@@ -150,16 +208,17 @@ useEffect(() => {
               <div className="mt-3 flex items-center gap-4 tabular-nums">
                 <div className="flex items-center gap-1 text-emerald-400 font-semibold text-lg">
                   <ArrowDown className="w-4 h-4" />
-                  {metrics.network.download_kbps} <span className="text-xs font-normal text-slate-400">KB/s</span>
+                  {metrics.network.download_kbps}{" "}
+                  <span className="text-xs font-normal text-slate-400">KB/s</span>
                 </div>
                 <div className="flex items-center gap-1 text-sky-400 font-semibold text-lg">
                   <ArrowUp className="w-4 h-4" />
-                  {metrics.network.upload_kbps} <span className="text-xs font-normal text-slate-400">KB/s</span>
+                  {metrics.network.upload_kbps}{" "}
+                  <span className="text-xs font-normal text-slate-400">KB/s</span>
                 </div>
               </div>
             </div>
 
-            {/* DNS Latency Card */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
                 <span>DNS RTT LATENCY (8.8.8.8)</span>
@@ -176,7 +235,6 @@ useEffect(() => {
 
           {/* Charts + Per-Core Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Live Time-Series Chart */}
             <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <h2 className="text-sm font-semibold text-slate-200 mb-4">
                 CPU & Memory Utilization (Last 30s)
@@ -188,16 +246,33 @@ useEffect(() => {
                     <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
                     <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
                     <Tooltip
-                      contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px" }}
+                      contentStyle={{
+                        backgroundColor: "#0f172a",
+                        borderColor: "#334155",
+                        borderRadius: "8px",
+                      }}
                     />
-                    <Area type="monotone" dataKey="cpu" name="CPU %" stroke="#818cf8" fill="#818cf8" fillOpacity={0.2} />
-                    <Area type="monotone" dataKey="ram" name="RAM %" stroke="#22d3ee" fill="#22d3ee" fillOpacity={0.15} />
+                    <Area
+                      type="monotone"
+                      dataKey="cpu"
+                      name="CPU %"
+                      stroke="#818cf8"
+                      fill="#818cf8"
+                      fillOpacity={0.2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="ram"
+                      name="RAM %"
+                      stroke="#22d3ee"
+                      fill="#22d3ee"
+                      fillOpacity={0.15}
+                    />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
 
-            {/* Per-Core Logical Thread Bars */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <h2 className="text-sm font-semibold text-slate-200 mb-4">Logical Core Load</h2>
               <div className="grid grid-cols-2 gap-2.5">
@@ -219,57 +294,179 @@ useEffect(() => {
             </div>
           </div>
 
-          {/* Bottom Tables: Active Sockets & Top Processes */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Active Network Connections (netstat) */}
-            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-              <h2 className="text-sm font-semibold text-slate-200 mb-3">
-                Active Established Sockets (netstat)
-              </h2>
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="py-2">Process</th>
-                    <th className="py-2">Local Address</th>
-                    <th className="py-2">Remote Endpoint</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                  {metrics.network.connections.map((c, i) => (
-                    <tr key={i} className="hover:bg-slate-800/30">
-                      <td className="py-2 font-medium text-slate-200">{c.process}</td>
-                      <td className="py-2 text-slate-400">{c.local}</td>
-                      <td className="py-2 text-emerald-400">{c.remote}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* Task Manager Interactive Process Table */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-200">
+                  Task Manager — Live Processes ({displayedProcesses.length} shown)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Click any column header to sort live 1Hz telemetry
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter name, PID, DNS..."
+                    className="bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 w-48"
+                  />
+                </div>
+
+                {/* Top 10 vs All (60) Toggle */}
+                <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
+                  <button
+                    onClick={() => setRowLimit(10)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      rowLimit === 10
+                        ? "bg-indigo-600 text-white font-medium"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Top 10
+                  </button>
+                  <button
+                    onClick={() => setRowLimit(60)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      rowLimit === 60
+                        ? "bg-indigo-600 text-white font-medium"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    All ({metrics.top_processes.length})
+                  </button>
+                </div>
+              </div>
             </div>
 
-            {/* Top Memory Processes */}
-            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-              <h2 className="text-sm font-semibold text-slate-200 mb-3">
-                Top Processes by Memory
-              </h2>
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="py-2">PID</th>
-                    <th className="py-2">Process Name</th>
-                    <th className="py-2 text-right">RAM %</th>
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-400 border-b border-slate-800 select-none">
+                <tr>
+                  <th
+                    onClick={() => handleSort("pid")}
+                    className="py-2.5 cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    PID {renderSortIcon("pid")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("name")}
+                    className="py-2.5 cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    Process Name {renderSortIcon("name")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("cpu_percent")}
+                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    CPU % {renderSortIcon("cpu_percent")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("memory_percent")}
+                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    RAM % {renderSortIcon("memory_percent")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("memory_mb")}
+                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    Memory {renderSortIcon("memory_mb")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("threads")}
+                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    Threads {renderSortIcon("threads")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("sockets")}
+                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    Sockets {renderSortIcon("sockets")}
+                  </th>
+                  <th
+                    onClick={() => handleSort("dns_target")}
+                    className="py-2.5 pl-6 cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    Resolved DNS {renderSortIcon("dns_target")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                {displayedProcesses.map((p) => (
+                  <tr key={p.pid} className="hover:bg-slate-800/30">
+                    <td className="py-2 text-slate-400">{p.pid}</td>
+                    <td className="py-2 font-medium text-slate-200">{p.name}</td>
+                    <td
+                      className={`py-2 text-right font-semibold ${
+                        p.cpu_percent >= 25
+                          ? "text-rose-400"
+                          : p.cpu_percent >= 5
+                          ? "text-indigo-400"
+                          : "text-slate-300"
+                      }`}
+                    >
+                      {p.cpu_percent}%
+                    </td>
+                    <td className="py-2 text-right text-cyan-400 font-semibold">
+                      {p.memory_percent}%
+                    </td>
+                    <td className="py-2 text-right text-slate-300">{p.memory_mb} MB</td>
+                    <td className="py-2 text-right text-slate-400">{p.threads}</td>
+                    <td className="py-2 text-right">
+                      {p.sockets > 0 ? (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                          {p.sockets} TCP
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">0</span>
+                      )}
+                    </td>
+                    <td className="py-2 pl-6 text-slate-300">
+                      {p.dns_target !== "—" ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-300">
+                          <Globe className="w-3 h-3 text-amber-400" />
+                          {p.dns_target}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                  {metrics.top_processes.map((p) => (
-                    <tr key={p.pid} className="hover:bg-slate-800/30">
-                      <td className="py-2 text-slate-400">{p.pid}</td>
-                      <td className="py-2 font-medium text-slate-200">{p.name}</td>
-                      <td className="py-2 text-right text-cyan-400 font-semibold">{p.memory_percent}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Active Network Connections (netstat) */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+            <h2 className="text-sm font-semibold text-slate-200 mb-3">
+              Active Established Sockets (netstat)
+            </h2>
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2">Process</th>
+                  <th className="py-2">Local Address</th>
+                  <th className="py-2">Remote Endpoint</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                {metrics.network.connections.map((c, i) => (
+                  <tr key={i} className="hover:bg-slate-800/30">
+                    <td className="py-2 font-medium text-slate-200">{c.process}</td>
+                    <td className="py-2 text-slate-400">{c.local}</td>
+                    <td className="py-2 text-emerald-400">{c.remote}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </main>
       )}
