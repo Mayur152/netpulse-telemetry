@@ -10,6 +10,11 @@ import {
   Globe,
   Search,
   ArrowUpDown,
+  Pause,
+  Play,
+  XOctagon,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -21,6 +26,8 @@ import {
   CartesianGrid,
 } from "recharts";
 
+const API_BASE = "http://127.0.0.1:8000";
+
 export default function App() {
   const [metrics, setMetrics] = useState(null);
   const [history, setHistory] = useState([]);
@@ -30,6 +37,12 @@ export default function App() {
   const [sortConfig, setSortConfig] = useState({ key: "cpu_percent", direction: "desc" });
   const [searchQuery, setSearchQuery] = useState("");
   const [rowLimit, setRowLimit] = useState(10); // 10 | 60
+  const [toast, setToast] = useState(null);
+
+  const showToast = (type, text) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   useEffect(() => {
     let ws;
@@ -90,6 +103,29 @@ export default function App() {
     };
   }, []);
 
+  const handleProcessAction = async (pid, name, action) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/process/${pid}/${action}`, {
+        method: "POST",
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        showToast("error", data.detail || `Failed to ${action} ${name}`);
+      } else {
+        const label =
+          action === "suspend"
+            ? `Suspended ${name} (PID ${pid})`
+            : action === "resume"
+            ? `Resumed ${name} (PID ${pid})`
+            : `Terminated ${name} (PID ${pid})`;
+        showToast("success", label);
+      }
+    } catch {
+      showToast("error", `Network error while sending ${action} to PID ${pid}`);
+    }
+  };
+
   const handleSort = (key) => {
     setSortConfig((prev) => ({
       key,
@@ -144,6 +180,24 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 font-sans">
+      {/* Live Feedback Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all ${
+            toast.type === "error"
+              ? "bg-rose-950/90 border-rose-500/50 text-rose-200"
+              : "bg-emerald-950/90 border-emerald-500/50 text-emerald-200"
+          }`}
+        >
+          {toast.type === "error" ? (
+            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
       {/* Header */}
       <header className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-800">
         <div className="flex items-center gap-3">
@@ -152,7 +206,7 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight">NetPulse Telemetry</h1>
-            <p className="text-xs text-slate-400">Real-Time OS Kernel & Network Observability</p>
+            <p className="text-xs text-slate-400">Real-Time OS Kernel, Process Control & Network Observability</p>
           </div>
         </div>
 
@@ -294,15 +348,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* Task Manager Interactive Process Table */}
+          {/* Task Manager Interactive Process Table + Controls */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-200">
-                  Task Manager — Live Processes ({displayedProcesses.length} shown)
+                  Task Manager — Live Processes & Controls ({displayedProcesses.length} shown)
                 </h2>
                 <p className="text-[11px] text-slate-400">
-                  Click any column header to sort live 1Hz telemetry
+                  Sort columns, filter processes, or Suspend / Resume / Kill non-system apps
                 </p>
               </div>
 
@@ -361,6 +415,12 @@ export default function App() {
                     Process Name {renderSortIcon("name")}
                   </th>
                   <th
+                    onClick={() => handleSort("status")}
+                    className="py-2.5 cursor-pointer hover:text-slate-200 whitespace-nowrap"
+                  >
+                    State {renderSortIcon("status")}
+                  </th>
+                  <th
                     onClick={() => handleSort("cpu_percent")}
                     className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
                   >
@@ -379,12 +439,6 @@ export default function App() {
                     Memory {renderSortIcon("memory_mb")}
                   </th>
                   <th
-                    onClick={() => handleSort("threads")}
-                    className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
-                  >
-                    Threads {renderSortIcon("threads")}
-                  </th>
-                  <th
                     onClick={() => handleSort("sockets")}
                     className="py-2.5 text-right cursor-pointer hover:text-slate-200 whitespace-nowrap"
                   >
@@ -396,50 +450,93 @@ export default function App() {
                   >
                     Resolved DNS {renderSortIcon("dns_target")}
                   </th>
+                  <th className="py-2.5 text-right whitespace-nowrap">Process Control</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                {displayedProcesses.map((p) => (
-                  <tr key={p.pid} className="hover:bg-slate-800/30">
-                    <td className="py-2 text-slate-400">{p.pid}</td>
-                    <td className="py-2 font-medium text-slate-200">{p.name}</td>
-                    <td
-                      className={`py-2 text-right font-semibold ${
-                        p.cpu_percent >= 25
-                          ? "text-rose-400"
-                          : p.cpu_percent >= 5
-                          ? "text-indigo-400"
-                          : "text-slate-300"
-                      }`}
-                    >
-                      {p.cpu_percent}%
-                    </td>
-                    <td className="py-2 text-right text-cyan-400 font-semibold">
-                      {p.memory_percent}%
-                    </td>
-                    <td className="py-2 text-right text-slate-300">{p.memory_mb} MB</td>
-                    <td className="py-2 text-right text-slate-400">{p.threads}</td>
-                    <td className="py-2 text-right">
-                      {p.sockets > 0 ? (
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                          {p.sockets} TCP
+                {displayedProcesses.map((p) => {
+                  const isSuspended = p.status === "stopped";
+                  return (
+                    <tr key={p.pid} className="hover:bg-slate-800/30">
+                      <td className="py-2 text-slate-400">{p.pid}</td>
+                      <td className="py-2 font-medium text-slate-200">{p.name}</td>
+                      <td className="py-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-medium uppercase ${
+                            isSuspended
+                              ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {isSuspended ? "Suspended" : "Running"}
                         </span>
-                      ) : (
-                        <span className="text-slate-500">0</span>
-                      )}
-                    </td>
-                    <td className="py-2 pl-6 text-slate-300">
-                      {p.dns_target !== "—" ? (
-                        <span className="inline-flex items-center gap-1.5 text-amber-300">
-                          <Globe className="w-3 h-3 text-amber-400" />
-                          {p.dns_target}
-                        </span>
-                      ) : (
-                        <span className="text-slate-500">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td
+                        className={`py-2 text-right font-semibold ${
+                          p.cpu_percent >= 25
+                            ? "text-rose-400"
+                            : p.cpu_percent >= 5
+                            ? "text-indigo-400"
+                            : "text-slate-300"
+                        }`}
+                      >
+                        {p.cpu_percent}%
+                      </td>
+                      <td className="py-2 text-right text-cyan-400 font-semibold">
+                        {p.memory_percent}%
+                      </td>
+                      <td className="py-2 text-right text-slate-300">{p.memory_mb} MB</td>
+                      <td className="py-2 text-right">
+                        {p.sockets > 0 ? (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            {p.sockets} TCP
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">0</span>
+                        )}
+                      </td>
+                      <td className="py-2 pl-6 text-slate-300">
+                        {p.dns_target !== "—" ? (
+                          <span className="inline-flex items-center gap-1.5 text-amber-300">
+                            <Globe className="w-3 h-3 text-amber-400" />
+                            {p.dns_target}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                      <td className="py-2 text-right whitespace-nowrap space-x-1.5">
+                        {isSuspended ? (
+                          <button
+                            onClick={() => handleProcessAction(p.pid, p.name, "resume")}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/30 text-[11px] font-medium cursor-pointer"
+                            title={`Resume PID ${p.pid}`}
+                          >
+                            <Play className="w-3 h-3" />
+                            Resume
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleProcessAction(p.pid, p.name, "suspend")}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 text-[11px] font-medium cursor-pointer"
+                            title={`Suspend PID ${p.pid}`}
+                          >
+                            <Pause className="w-3 h-3" />
+                            Suspend
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleProcessAction(p.pid, p.name, "kill")}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 text-[11px] font-medium cursor-pointer"
+                          title={`Terminate PID ${p.pid}`}
+                        >
+                          <XOctagon className="w-3 h-3" />
+                          Kill
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
