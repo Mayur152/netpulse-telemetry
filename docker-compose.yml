@@ -1,0 +1,15 @@
+﻿services:
+  backend:
+    build: ./backend
+    container_name: netpulse-api
+    pid: host
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    container_name: netpulse-ui
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
