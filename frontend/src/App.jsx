@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Cpu,
@@ -21,6 +21,7 @@ import {
   Download,
   History,
   RefreshCw,
+  RotateCcw,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -33,6 +34,7 @@ import {
 } from "recharts";
 
 const API_BASE = "http://127.0.0.1:8000";
+const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120 };
 
 export default function App() {
   const [metrics, setMetrics] = useState(null);
@@ -52,12 +54,23 @@ export default function App() {
 
   // SQLite Alerts & Threshold Rules State
   const [alerts, setAlerts] = useState([]);
-  const [thresholds, setThresholds] = useState({ cpu: 80, memory: 85, dns_ms: 120 });
+  const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
   const [savingThresholds, setSavingThresholds] = useState(false);
+  const [highlightAlerts, setHighlightAlerts] = useState(false);
+
+  const incidentLogRef = useRef(null);
 
   const showToast = (type, text) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const scrollToIncidentLog = () => {
+    if (incidentLogRef.current) {
+      incidentLogRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightAlerts(true);
+      setTimeout(() => setHighlightAlerts(false), 1600);
+    }
   };
 
   const fetchStoredHistory = async (minutes) => {
@@ -178,6 +191,27 @@ export default function App() {
       }
     } catch {
       showToast("error", "Network error updating thresholds.");
+    } finally {
+      setSavingThresholds(false);
+    }
+  };
+
+  const handleResetThresholds = async () => {
+    setSavingThresholds(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/thresholds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(DEFAULT_THRESHOLDS),
+      });
+      if (res.ok) {
+        setThresholds(DEFAULT_THRESHOLDS);
+        showToast("success", "Rules reset to defaults (CPU 80%, RAM 85%, DNS 120ms).");
+      } else {
+        showToast("error", "Failed to reset rules.");
+      }
+    } catch {
+      showToast("error", "Network error resetting rules.");
     } finally {
       setSavingThresholds(false);
     }
@@ -307,10 +341,15 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
+          <button
+            type="button"
+            onClick={scrollToIncidentLog}
+            title="Jump to SQLite Incident & Alert Log"
+            className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 transition-colors cursor-pointer"
+          >
             <Bell className="w-3.5 h-3.5 text-amber-400" />
             <span className="text-slate-300">{alerts.length} Incidents</span>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
             <span
@@ -412,7 +451,7 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
               <label className="flex items-center gap-1.5 text-slate-400">
                 <span>CPU &gt;</span>
                 <input
@@ -458,6 +497,17 @@ export default function App() {
                 className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer transition-colors"
               >
                 {savingThresholds ? "Saving..." : "Apply Rules"}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetThresholds}
+                disabled={savingThresholds}
+                title="Reset thresholds to defaults (80% CPU / 85% RAM / 120ms DNS)"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-700 font-medium cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                Clear Rules
               </button>
             </div>
           </form>
@@ -786,7 +836,14 @@ export default function App() {
               </table>
             </div>
 
-            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+            <div
+              ref={incidentLogRef}
+              className={`bg-slate-900/80 border rounded-2xl p-5 overflow-x-auto transition-all duration-500 ${
+                highlightAlerts
+                  ? "border-amber-400 ring-2 ring-amber-400/30 bg-slate-900"
+                  : "border-slate-800"
+              }`}
+            >
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <Bell className="w-4 h-4 text-amber-400" />
