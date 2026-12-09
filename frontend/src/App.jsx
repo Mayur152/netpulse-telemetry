@@ -36,7 +36,7 @@ import {
 } from "recharts";
 
 const API_BASE = "http://127.0.0.1:8000";
-const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120, enabled: true };
+const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120, enabled: false };
 
 export default function App() {
   const [metrics, setMetrics] = useState(null);
@@ -47,6 +47,7 @@ export default function App() {
   const [chartMode, setChartMode] = useState("live");
   const [storedHistory, setStoredHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyEnabled, setHistoryEnabled] = useState(false);
 
   // Task Manager Table State
   const [sortConfig, setSortConfig] = useState({ key: "cpu_percent", direction: "desc" });
@@ -94,6 +95,35 @@ export default function App() {
     }
   };
 
+  const handleToggleHistory = async () => {
+    const nextEnabled = !historyEnabled;
+    setHistoryEnabled(nextEnabled);
+    try {
+      const res = await fetch(`${API_BASE}/api/history/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (res.ok) {
+        showToast(
+          "success",
+          nextEnabled
+            ? "15m/1h/24h SQLite telemetry recording started."
+            : "15m/1h/24h SQLite telemetry recording paused (OFF)."
+        );
+        if (nextEnabled && chartMode !== "live") {
+          fetchStoredHistory(chartMode);
+        }
+      } else {
+        setHistoryEnabled(!nextEnabled);
+        showToast("error", "Failed to toggle history recording.");
+      }
+    } catch {
+      setHistoryEnabled(!nextEnabled);
+      showToast("error", "Network error toggling history recording.");
+    }
+  };
+
   const handleChartModeChange = (mode) => {
     setChartMode(mode);
     if (mode !== "live") {
@@ -110,6 +140,11 @@ export default function App() {
     fetch(`${API_BASE}/api/thresholds`)
       .then((res) => res.json())
       .then((data) => setThresholds({ ...DEFAULT_THRESHOLDS, ...data }))
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/history/config`)
+      .then((res) => res.json())
+      .then((data) => setHistoryEnabled(Boolean(data.enabled)))
       .catch(() => {});
 
     fetch(`${API_BASE}/api/webhook`)
@@ -532,7 +567,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Live Alert Thresholds Bar with ON/OFF Toggle */}
+          {/* Live Alert Thresholds Bar with ON/OFF Toggle (Default OFF) */}
           <form
             onSubmit={handleSaveThresholds}
             className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
@@ -555,7 +590,7 @@ export default function App() {
                 title={
                   thresholds.enabled
                     ? "Alert logging is ON — click to pause"
-                    : "Alert logging is OFF — click to resume"
+                    : "Alert logging is OFF — click to enable"
                 }
                 className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all cursor-pointer ${
                   thresholds.enabled
@@ -646,7 +681,7 @@ export default function App() {
             </div>
           </form>
 
-          {/* Charts (Live vs Historical Replay) + Per-Core Grid */}
+          {/* Charts (Live vs Historical Replay with ON/OFF Recording Toggle) + Per-Core Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -661,7 +696,38 @@ export default function App() {
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* History Recording ON/OFF Toggle */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={historyEnabled}
+                    onClick={handleToggleHistory}
+                    title={
+                      historyEnabled
+                        ? "15m/1h/24h SQLite recording is ON — click to pause and save disk I/O"
+                        : "15m/1h/24h SQLite recording is OFF — click to enable background sampling"
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+                      historyEnabled
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <span
+                      className={`w-6 h-3 flex items-center rounded-full p-0.5 transition-colors ${
+                        historyEnabled ? "bg-emerald-500" : "bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`bg-white w-2 h-2 rounded-full shadow transform transition-transform ${
+                          historyEnabled ? "translate-x-3" : "translate-x-0"
+                        }`}
+                      />
+                    </span>
+                    <span>History {historyEnabled ? "ON" : "OFF"}</span>
+                  </button>
+
                   <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
                     {[
                       { id: "live", label: "Live (1s)" },
@@ -696,40 +762,55 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={activeChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
-                    <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#0f172a",
-                        borderColor: "#334155",
-                        borderRadius: "8px",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="cpu"
-                      name="CPU %"
-                      stroke="#818cf8"
-                      fill="#818cf8"
-                      fillOpacity={0.2}
-                      isAnimationActive={chartMode !== "live"}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="ram"
-                      name="RAM %"
-                      stroke="#22d3ee"
-                      fill="#22d3ee"
-                      fillOpacity={0.15}
-                      isAnimationActive={chartMode !== "live"}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              {chartMode !== "live" && !historyEnabled && storedHistory.length === 0 ? (
+                <div className="h-64 flex flex-col items-center justify-center text-center border border-dashed border-slate-800 rounded-xl p-4">
+                  <p className="text-xs text-slate-400 mb-2">
+                    Historical SQLite recording is currently <span className="font-semibold text-slate-200">OFF</span> to conserve disk & CPU resources.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleToggleHistory}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer"
+                  >
+                    Turn History Recording ON
+                  </button>
+                </div>
+              ) : (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={activeChartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
+                      <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0f172a",
+                          borderColor: "#334155",
+                          borderRadius: "8px",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="cpu"
+                        name="CPU %"
+                        stroke="#818cf8"
+                        fill="#818cf8"
+                        fillOpacity={0.2}
+                        isAnimationActive={chartMode !== "live"}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="ram"
+                        name="RAM %"
+                        stroke="#22d3ee"
+                        fill="#22d3ee"
+                        fillOpacity={0.15}
+                        isAnimationActive={chartMode !== "live"}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
@@ -1058,7 +1139,7 @@ export default function App() {
 
               {alerts.length === 0 ? (
                 <p className="text-xs text-slate-500 py-8 text-center">
-                  No threshold breaches logged yet. Lower a threshold above (e.g. RAM &gt; 10) to test live SQLite persistence.
+                  No threshold breaches logged yet. Turn Incident Alert Thresholds ON above to begin logging.
                 </p>
               ) : (
                 <table className="w-full text-left text-xs">

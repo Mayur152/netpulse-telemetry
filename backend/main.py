@@ -18,6 +18,8 @@ from database import (
     init_db,
     get_alerts_enabled,
     set_alerts_enabled,
+    get_history_enabled,
+    set_history_enabled,
     get_webhook_config,
     save_webhook_config,
     record_telemetry_sample,
@@ -33,7 +35,11 @@ thresholds = {
     "cpu": 80.0,
     "memory": 85.0,
     "dns_ms": 120.0,
-    "enabled": True,
+    "enabled": False,
+}
+
+history_state = {
+    "enabled": False,
 }
 
 
@@ -41,6 +47,7 @@ thresholds = {
 async def lifespan(app: FastAPI):
     init_db()
     thresholds["enabled"] = get_alerts_enabled()
+    history_state["enabled"] = get_history_enabled()
     yield
 
 
@@ -74,7 +81,11 @@ class ThresholdConfig(BaseModel):
     cpu: float
     memory: float
     dns_ms: float
-    enabled: bool = True
+    enabled: bool = False
+
+
+class HistoryConfig(BaseModel):
+    enabled: bool
 
 
 class WebhookConfig(BaseModel):
@@ -138,7 +149,8 @@ async def dispatch_webhooks_async(alerts: list[dict]):
 
 
 def persist_and_evaluate(snapshot: dict) -> list[dict]:
-    record_telemetry_sample(snapshot)
+    if history_state["enabled"]:
+        record_telemetry_sample(snapshot)
 
     if not thresholds["enabled"]:
         return []
@@ -197,6 +209,18 @@ def test_webhook():
         raise HTTPException(status_code=400, detail=f"Webhook server returned HTTP {e.code}.")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to reach webhook URL: {str(e)}")
+
+
+@app.get("/api/history/config")
+def read_history_config():
+    return history_state
+
+
+@app.post("/api/history/config")
+def update_history_config(config: HistoryConfig):
+    history_state["enabled"] = config.enabled
+    set_history_enabled(config.enabled)
+    return {"status": "updated", "enabled": history_state["enabled"]}
 
 
 @app.get("/api/history")
@@ -291,6 +315,7 @@ async def telemetry_websocket(websocket: WebSocket):
                 asyncio.create_task(dispatch_webhooks_async(triggered))
 
             snapshot["thresholds"] = thresholds
+            snapshot["history_enabled"] = history_state["enabled"]
             snapshot["new_alerts"] = triggered
 
             await websocket.send_json(snapshot)

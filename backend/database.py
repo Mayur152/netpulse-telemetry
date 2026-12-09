@@ -55,7 +55,7 @@ def get_alerts_enabled() -> bool:
     cursor.execute("SELECT value FROM settings WHERE key = 'alerts_enabled'")
     row = cursor.fetchone()
     conn.close()
-    return (row[0] == "true") if row else True
+    return (row[0] == "true") if row else False
 
 
 def set_alerts_enabled(enabled: bool):
@@ -63,6 +63,26 @@ def set_alerts_enabled(enabled: bool):
     cursor = conn.cursor()
     cursor.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES ('alerts_enabled', ?)",
+        ("true" if enabled else "false",),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_history_enabled() -> bool:
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM settings WHERE key = 'history_enabled'")
+    row = cursor.fetchone()
+    conn.close()
+    return (row[0] == "true") if row else False
+
+
+def set_history_enabled(enabled: bool):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('history_enabled', ?)",
         ("true" if enabled else "false",),
     )
     conn.commit()
