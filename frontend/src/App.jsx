@@ -19,6 +19,8 @@ import {
   Sliders,
   Trash2,
   Download,
+  History,
+  RefreshCw,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -34,8 +36,13 @@ const API_BASE = "http://127.0.0.1:8000";
 
 export default function App() {
   const [metrics, setMetrics] = useState(null);
-  const [history, setHistory] = useState([]);
+  const [liveHistory, setLiveHistory] = useState([]);
   const [status, setStatus] = useState("Connecting...");
+
+  // Historical Telemetry Replay State ("live" | 15 | 60 | 1440)
+  const [chartMode, setChartMode] = useState("live");
+  const [storedHistory, setStoredHistory] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Task Manager Table State
   const [sortConfig, setSortConfig] = useState({ key: "cpu_percent", direction: "desc" });
@@ -51,6 +58,28 @@ export default function App() {
   const showToast = (type, text) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const fetchStoredHistory = async (minutes) => {
+    setLoadingHistory(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/history?minutes=${minutes}`);
+      if (res.ok) {
+        const data = await res.json();
+        setStoredHistory(data.points || []);
+      }
+    } catch {
+      showToast("error", "Failed to load historical telemetry from SQLite.");
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleChartModeChange = (mode) => {
+    setChartMode(mode);
+    if (mode !== "live") {
+      fetchStoredHistory(mode);
+    }
   };
 
   useEffect(() => {
@@ -104,7 +133,7 @@ export default function App() {
           second: "2-digit",
         });
 
-        setHistory((prev) => [
+        setLiveHistory((prev) => [
           ...prev.slice(-29),
           {
             time: timeLabel,
@@ -240,6 +269,8 @@ export default function App() {
       <ArrowDown className="w-3 h-3 text-indigo-400 inline ml-1" />
     );
   };
+
+  const activeChartData = chartMode === "live" ? liveHistory : storedHistory;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 font-sans">
@@ -431,15 +462,59 @@ export default function App() {
             </div>
           </form>
 
-          {/* Charts + Per-Core Grid */}
+          {/* Charts (Live vs Historical Replay) + Per-Core Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              <h2 className="text-sm font-semibold text-slate-200 mb-4">
-                CPU & Memory Utilization (Last 30s)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-indigo-400" />
+                  <h2 className="text-sm font-semibold text-slate-200">
+                    {chartMode === "live"
+                      ? "CPU & Memory Utilization (Live 30s Stream)"
+                      : `Historical Telemetry Replay — Last ${
+                          chartMode === 1440 ? "24 Hours" : `${chartMode} Minutes`
+                        } (${storedHistory.length} samples)`}
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
+                    {[
+                      { id: "live", label: "Live (1s)" },
+                      { id: 15, label: "15m" },
+                      { id: 60, label: "1h" },
+                      { id: 1440, label: "24h" },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => handleChartModeChange(tab.id)}
+                        className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                          chartMode === tab.id
+                            ? "bg-indigo-600 text-white font-medium"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {chartMode !== "live" && (
+                    <button
+                      onClick={() => fetchStoredHistory(chartMode)}
+                      disabled={loadingHistory}
+                      title="Refresh historical samples"
+                      className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={history}>
+                  <AreaChart data={activeChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                     <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
                     <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
@@ -457,6 +532,7 @@ export default function App() {
                       stroke="#818cf8"
                       fill="#818cf8"
                       fillOpacity={0.2}
+                      isAnimationActive={chartMode !== "live"}
                     />
                     <Area
                       type="monotone"
@@ -465,6 +541,7 @@ export default function App() {
                       stroke="#22d3ee"
                       fill="#22d3ee"
                       fillOpacity={0.15}
+                      isAnimationActive={chartMode !== "live"}
                     />
                   </AreaChart>
                 </ResponsiveContainer>

@@ -3,7 +3,7 @@ import os
 import traceback
 from contextlib import asynccontextmanager
 import psutil
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from collector import get_system_metrics
 from database import (
     init_db,
+    record_telemetry_sample,
+    get_telemetry_history,
     log_alert_if_needed,
     get_recent_alerts,
     clear_alerts,
@@ -62,7 +64,9 @@ class ThresholdConfig(BaseModel):
     dns_ms: float
 
 
-def evaluate_and_log_alerts(snapshot: dict) -> list[dict]:
+def persist_and_evaluate(snapshot: dict) -> list[dict]:
+    record_telemetry_sample(snapshot)
+
     triggered = []
     cpu_val = snapshot.get("cpu", {}).get("overall", 0.0)
     mem_val = snapshot.get("memory", {}).get("percent", 0.0)
@@ -84,6 +88,11 @@ def evaluate_and_log_alerts(snapshot: dict) -> list[dict]:
 @app.get("/api/health")
 def health_check():
     return {"status": "online", "pid": os.getpid()}
+
+
+@app.get("/api/history")
+def read_history(minutes: int = Query(15, ge=1, le=1440)):
+    return {"minutes": minutes, "points": get_telemetry_history(minutes=minutes)}
 
 
 @app.get("/api/thresholds")
@@ -165,7 +174,7 @@ async def telemetry_websocket(websocket: WebSocket):
     try:
         while True:
             snapshot = await asyncio.to_thread(get_system_metrics)
-            triggered = await asyncio.to_thread(evaluate_and_log_alerts, snapshot)
+            triggered = await asyncio.to_thread(persist_and_evaluate, snapshot)
 
             snapshot["thresholds"] = thresholds
             snapshot["new_alerts"] = triggered
