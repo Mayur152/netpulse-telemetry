@@ -67,6 +67,7 @@ venv\Scripts\activate
 pip install fastapi uvicorn psutil websockets
 uvicorn main:app --reload --port 8000
 ```
+*(To stop it later press: `Ctrl+C`)*
 
 ### 3. Start the Frontend (Open a New Terminal)
 *Requires Node.js 18+.*
