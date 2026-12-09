@@ -22,6 +22,8 @@ import {
   History,
   RefreshCw,
   RotateCcw,
+  Send,
+  Webhook,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -52,11 +54,15 @@ export default function App() {
   const [rowLimit, setRowLimit] = useState(10); // 10 | 60
   const [toast, setToast] = useState(null);
 
-  // SQLite Alerts & Threshold Rules State
+  // SQLite Alerts, Threshold Rules & Webhook State
   const [alerts, setAlerts] = useState([]);
   const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
   const [savingThresholds, setSavingThresholds] = useState(false);
   const [highlightAlerts, setHighlightAlerts] = useState(false);
+
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookCriticalOnly, setWebhookCriticalOnly] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
 
   const incidentLogRef = useRef(null);
 
@@ -104,6 +110,14 @@ export default function App() {
     fetch(`${API_BASE}/api/thresholds`)
       .then((res) => res.json())
       .then((data) => setThresholds(data))
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/webhook`)
+      .then((res) => res.json())
+      .then((data) => {
+        setWebhookUrl(data.url || "");
+        setWebhookCriticalOnly(Boolean(data.critical_only));
+      })
       .catch(() => {});
   }, []);
 
@@ -170,6 +184,54 @@ export default function App() {
       }
     };
   }, []);
+
+  const handleSaveWebhook = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`${API_BASE}/api/webhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          critical_only: webhookCriticalOnly,
+        }),
+      });
+      if (res.ok) {
+        showToast("success", webhookUrl.trim() ? "Webhook saved to SQLite." : "Webhook disabled.");
+      } else {
+        showToast("error", "Failed to save webhook configuration.");
+      }
+    } catch {
+      showToast("error", "Network error saving webhook.");
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    setTestingWebhook(true);
+    try {
+      // Save current input first before testing
+      await fetch(`${API_BASE}/api/webhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          critical_only: webhookCriticalOnly,
+        }),
+      });
+
+      const res = await fetch(`${API_BASE}/api/webhook/test`, { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "Test alert delivered to your webhook!");
+      } else {
+        showToast("error", data.detail || "Webhook test failed.");
+      }
+    } catch {
+      showToast("error", "Network error testing webhook.");
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
 
   const handleSaveThresholds = async (e) => {
     e.preventDefault();
@@ -873,6 +935,54 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* Discord / Slack Webhook Configuration Bar */}
+              <form
+                onSubmit={handleSaveWebhook}
+                className="mb-4 p-3 rounded-xl bg-slate-950/80 border border-slate-800/90 space-y-2.5"
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                    <Webhook className="w-3.5 h-3.5 text-indigo-400" />
+                    Discord / Slack Webhook Alerts
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-slate-400 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={webhookCriticalOnly}
+                      onChange={(e) => setWebhookCriticalOnly(e.target.checked)}
+                      className="accent-indigo-500 rounded cursor-pointer"
+                    />
+                    <span>CRITICAL only</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={webhookUrl}
+                    onChange={(e) => setWebhookUrl(e.target.value)}
+                    placeholder="https://discord.com/api/webhooks/... or Slack URL"
+                    className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestWebhook}
+                    disabled={testingWebhook || !webhookUrl.trim()}
+                    title="Send a test alert to this webhook"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    <Send className="w-3 h-3" />
+                    {testingWebhook ? "Sending..." : "Test"}
+                  </button>
+                </div>
+              </form>
 
               {alerts.length === 0 ? (
                 <p className="text-xs text-slate-500 py-8 text-center">

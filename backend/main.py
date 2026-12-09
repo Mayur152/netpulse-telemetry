@@ -1,7 +1,12 @@
 ﻿import asyncio
+import json
 import os
+import socket
 import traceback
+import urllib.request
+import urllib.error
 from contextlib import asynccontextmanager
+from datetime import datetime
 import psutil
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +16,8 @@ from pydantic import BaseModel
 from collector import get_system_metrics
 from database import (
     init_db,
+    get_webhook_config,
+    save_webhook_config,
     record_telemetry_sample,
     get_telemetry_history,
     log_alert_if_needed,
@@ -64,6 +71,66 @@ class ThresholdConfig(BaseModel):
     dns_ms: float
 
 
+class WebhookConfig(BaseModel):
+    url: str
+    critical_only: bool = False
+
+
+def send_webhook_sync(url: str, alert: dict):
+    """Dispatches a payload compatible with both Discord and Slack incoming webhooks."""
+    if not url:
+        return
+
+    hostname = socket.gethostname()
+    is_crit = alert["severity"] == "CRITICAL"
+    icon = "🚨" if is_crit else "⚠️"
+    summary = f"{icon} **NetPulse [{alert['severity']}]** on `{hostname}` — {alert['message']} (`{alert['timestamp']}`)"
+
+    payload = {
+        "text": summary,     # Slack format
+        "content": summary,  # Discord format
+        "embeds": [
+            {
+                "title": f"{icon} NetPulse Incident: {alert['metric']}",
+                "description": alert["message"],
+                "color": 15548997 if is_crit else 16705372,
+                "fields": [
+                    {"name": "Host", "value": hostname, "inline": True},
+                    {"name": "Severity", "value": alert["severity"], "inline": True},
+                    {"name": "Timestamp", "value": alert["timestamp"], "inline": True},
+                ],
+            }
+        ],
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "NetPulse-Telemetry/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=4.0) as resp:
+        resp.read()
+
+
+async def dispatch_webhooks_async(alerts: list[dict]):
+    cfg = await asyncio.to_thread(get_webhook_config)
+    url = cfg.get("url", "")
+    if not url:
+        return
+
+    for alert in alerts:
+        if cfg.get("critical_only") and alert["severity"] != "CRITICAL":
+            continue
+        try:
+            await asyncio.to_thread(send_webhook_sync, url, alert)
+        except Exception:
+            pass
+
+
 def persist_and_evaluate(snapshot: dict) -> list[dict]:
     record_telemetry_sample(snapshot)
 
@@ -88,6 +155,39 @@ def persist_and_evaluate(snapshot: dict) -> list[dict]:
 @app.get("/api/health")
 def health_check():
     return {"status": "online", "pid": os.getpid()}
+
+
+@app.get("/api/webhook")
+def read_webhook():
+    return get_webhook_config()
+
+
+@app.post("/api/webhook")
+def update_webhook(config: WebhookConfig):
+    save_webhook_config(config.url, config.critical_only)
+    return {"status": "saved", "config": get_webhook_config()}
+
+
+@app.post("/api/webhook/test")
+def test_webhook():
+    cfg = get_webhook_config()
+    url = cfg.get("url", "")
+    if not url:
+        raise HTTPException(status_code=400, detail="Enter and save a Discord or Slack webhook URL first.")
+
+    sample_alert = {
+        "severity": "CRITICAL",
+        "metric": "Webhook Connectivity Test",
+        "message": "Test incident alert from NetPulse Telemetry Engine.",
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    try:
+        send_webhook_sync(url, sample_alert)
+        return {"status": "sent"}
+    except urllib.error.HTTPError as e:
+        raise HTTPException(status_code=400, detail=f"Webhook server returned HTTP {e.code}.")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to reach webhook URL: {str(e)}")
 
 
 @app.get("/api/history")
@@ -175,6 +275,9 @@ async def telemetry_websocket(websocket: WebSocket):
         while True:
             snapshot = await asyncio.to_thread(get_system_metrics)
             triggered = await asyncio.to_thread(persist_and_evaluate, snapshot)
+
+            if triggered:
+                asyncio.create_task(dispatch_webhooks_async(triggered))
 
             snapshot["thresholds"] = thresholds
             snapshot["new_alerts"] = triggered

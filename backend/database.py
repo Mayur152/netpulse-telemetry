@@ -38,7 +38,40 @@ def init_db():
             up_kbps REAL NOT NULL
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_epoch ON telemetry_history(epoch)")
+    conn.commit()
+    conn.close()
+
+
+def get_webhook_config() -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT key, value FROM settings WHERE key IN ('webhook_url', 'webhook_critical_only')")
+    rows = dict(cursor.fetchall())
+    conn.close()
+    return {
+        "url": rows.get("webhook_url", ""),
+        "critical_only": rows.get("webhook_critical_only", "false") == "true",
+    }
+
+
+def save_webhook_config(url: str, critical_only: bool):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('webhook_url', ?)",
+        (url.strip(),),
+    )
+    cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('webhook_critical_only', ?)",
+        ("true" if critical_only else "false",),
+    )
     conn.commit()
     conn.close()
 
