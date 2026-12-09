@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Cpu,
@@ -37,6 +37,153 @@ import {
 
 const API_BASE = "http://127.0.0.1:8000";
 const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120, enabled: false };
+
+const TelemetryChart = memo(function TelemetryChart({
+  chartMode,
+  activeChartData,
+  historyEnabled,
+  loadingHistory,
+  onChartModeChange,
+  onToggleHistory,
+  onRefreshHistory,
+}) {
+  return (
+    <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-2">
+          <History className="w-4 h-4 text-indigo-400" />
+          <h2 className="text-sm font-semibold text-slate-200">
+            {chartMode === "live"
+              ? "CPU & Memory Utilization (Live 30s Stream)"
+              : `Historical Telemetry Replay — Last ${
+                  chartMode === 1440 ? "24 Hours" : `${chartMode} Minutes`
+                } (${activeChartData.length} samples)`}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={historyEnabled}
+            onClick={onToggleHistory}
+            title={
+              historyEnabled
+                ? "15m/1h/24h SQLite recording is ON — click to pause and save disk I/O"
+                : "15m/1h/24h SQLite recording is OFF — click to enable background sampling"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+              historyEnabled
+                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <span
+              className={`w-6 h-3 flex items-center rounded-full p-0.5 transition-colors ${
+                historyEnabled ? "bg-emerald-500" : "bg-slate-700"
+              }`}
+            >
+              <span
+                className={`bg-white w-2 h-2 rounded-full shadow transform transition-transform ${
+                  historyEnabled ? "translate-x-3" : "translate-x-0"
+                }`}
+              />
+            </span>
+            <span>History {historyEnabled ? "ON" : "OFF"}</span>
+          </button>
+
+          <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
+            {[
+              { id: "live", label: "Live (1s)" },
+              { id: 15, label: "15m" },
+              { id: 60, label: "1h" },
+              { id: 1440, label: "24h" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => onChartModeChange(tab.id)}
+                className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                  chartMode === tab.id
+                    ? "bg-indigo-600 text-white font-medium"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {chartMode !== "live" && (
+            <button
+              onClick={() => onRefreshHistory(chartMode)}
+              disabled={loadingHistory}
+              title="Refresh historical samples"
+              className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {chartMode !== "live" && !historyEnabled && activeChartData.length === 0 ? (
+        <div className="h-64 flex flex-col items-center justify-center text-center border border-dashed border-slate-800 rounded-xl p-4">
+          <p className="text-xs text-slate-400 mb-2">
+            Historical SQLite recording is currently{" "}
+            <span className="font-semibold text-slate-200">OFF</span> to conserve disk & CPU
+            resources.
+          </p>
+          <button
+            type="button"
+            onClick={onToggleHistory}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer"
+          >
+            Turn History Recording ON
+          </button>
+        </div>
+      ) : (
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={activeChartData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
+              <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "#0f172a",
+                  borderColor: "#334155",
+                  borderRadius: "8px",
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="cpu"
+                name="CPU %"
+                stroke="#818cf8"
+                fill="#818cf8"
+                fillOpacity={0.2}
+                isAnimationActive={true}
+                animationDuration={350}
+                animationEasing="linear"
+              />
+              <Area
+                type="monotone"
+                dataKey="ram"
+                name="RAM %"
+                stroke="#22d3ee"
+                fill="#22d3ee"
+                fillOpacity={0.15}
+                isAnimationActive={true}
+                animationDuration={350}
+                animationEasing="linear"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+});
 
 export default function App() {
   const [metrics, setMetrics] = useState(null);
@@ -681,137 +828,17 @@ export default function App() {
             </div>
           </form>
 
-          {/* Charts (Live vs Historical Replay with ON/OFF Recording Toggle) + Per-Core Grid */}
+          {/* Charts (Memoized for Smooth 1Hz Rendering) + Per-Core Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <div className="flex items-center gap-2">
-                  <History className="w-4 h-4 text-indigo-400" />
-                  <h2 className="text-sm font-semibold text-slate-200">
-                    {chartMode === "live"
-                      ? "CPU & Memory Utilization (Live 30s Stream)"
-                      : `Historical Telemetry Replay — Last ${
-                          chartMode === 1440 ? "24 Hours" : `${chartMode} Minutes`
-                        } (${storedHistory.length} samples)`}
-                  </h2>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* History Recording ON/OFF Toggle */}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={historyEnabled}
-                    onClick={handleToggleHistory}
-                    title={
-                      historyEnabled
-                        ? "15m/1h/24h SQLite recording is ON — click to pause and save disk I/O"
-                        : "15m/1h/24h SQLite recording is OFF — click to enable background sampling"
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
-                      historyEnabled
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    <span
-                      className={`w-6 h-3 flex items-center rounded-full p-0.5 transition-colors ${
-                        historyEnabled ? "bg-emerald-500" : "bg-slate-700"
-                      }`}
-                    >
-                      <span
-                        className={`bg-white w-2 h-2 rounded-full shadow transform transition-transform ${
-                          historyEnabled ? "translate-x-3" : "translate-x-0"
-                        }`}
-                      />
-                    </span>
-                    <span>History {historyEnabled ? "ON" : "OFF"}</span>
-                  </button>
-
-                  <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
-                    {[
-                      { id: "live", label: "Live (1s)" },
-                      { id: 15, label: "15m" },
-                      { id: 60, label: "1h" },
-                      { id: 1440, label: "24h" },
-                    ].map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => handleChartModeChange(tab.id)}
-                        className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
-                          chartMode === tab.id
-                            ? "bg-indigo-600 text-white font-medium"
-                            : "text-slate-400 hover:text-slate-200"
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {chartMode !== "live" && (
-                    <button
-                      onClick={() => fetchStoredHistory(chartMode)}
-                      disabled={loadingHistory}
-                      title="Refresh historical samples"
-                      className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {chartMode !== "live" && !historyEnabled && storedHistory.length === 0 ? (
-                <div className="h-64 flex flex-col items-center justify-center text-center border border-dashed border-slate-800 rounded-xl p-4">
-                  <p className="text-xs text-slate-400 mb-2">
-                    Historical SQLite recording is currently <span className="font-semibold text-slate-200">OFF</span> to conserve disk & CPU resources.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleToggleHistory}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer"
-                  >
-                    Turn History Recording ON
-                  </button>
-                </div>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={activeChartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
-                      <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#0f172a",
-                          borderColor: "#334155",
-                          borderRadius: "8px",
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="cpu"
-                        name="CPU %"
-                        stroke="#818cf8"
-                        fill="#818cf8"
-                        fillOpacity={0.2}
-                        isAnimationActive={chartMode !== "live"}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="ram"
-                        name="RAM %"
-                        stroke="#22d3ee"
-                        fill="#22d3ee"
-                        fillOpacity={0.15}
-                        isAnimationActive={chartMode !== "live"}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
+            <TelemetryChart
+              chartMode={chartMode}
+              activeChartData={activeChartData}
+              historyEnabled={historyEnabled}
+              loadingHistory={loadingHistory}
+              onChartModeChange={handleChartModeChange}
+              onToggleHistory={handleToggleHistory}
+              onRefreshHistory={fetchStoredHistory}
+            />
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <h2 className="text-sm font-semibold text-slate-200 mb-4">Logical Core Load</h2>
