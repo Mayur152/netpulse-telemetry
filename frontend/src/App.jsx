@@ -15,6 +15,10 @@ import {
   XOctagon,
   CheckCircle2,
   XCircle,
+  Bell,
+  Sliders,
+  Trash2,
+  Download,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -39,10 +43,27 @@ export default function App() {
   const [rowLimit, setRowLimit] = useState(10); // 10 | 60
   const [toast, setToast] = useState(null);
 
+  // SQLite Alerts & Threshold Rules State
+  const [alerts, setAlerts] = useState([]);
+  const [thresholds, setThresholds] = useState({ cpu: 80, memory: 85, dns_ms: 120 });
+  const [savingThresholds, setSavingThresholds] = useState(false);
+
   const showToast = (type, text) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 3500);
   };
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/alerts`)
+      .then((res) => res.json())
+      .then((data) => setAlerts(data.alerts || []))
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/thresholds`)
+      .then((res) => res.json())
+      .then((data) => setThresholds(data))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let ws;
@@ -71,6 +92,11 @@ export default function App() {
         if (!isMounted) return;
         const data = JSON.parse(event.data);
         setMetrics(data);
+
+        if (data.new_alerts && data.new_alerts.length > 0) {
+          setAlerts((prev) => [...data.new_alerts, ...prev].slice(0, 50));
+          showToast("alert", data.new_alerts[0].message);
+        }
 
         const timeLabel = new Date(data.timestamp * 1000).toLocaleTimeString([], {
           hour12: false,
@@ -102,6 +128,43 @@ export default function App() {
       }
     };
   }, []);
+
+  const handleSaveThresholds = async (e) => {
+    e.preventDefault();
+    setSavingThresholds(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/thresholds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cpu: Number(thresholds.cpu),
+          memory: Number(thresholds.memory),
+          dns_ms: Number(thresholds.dns_ms),
+        }),
+      });
+      if (res.ok) {
+        showToast("success", "Alert thresholds updated live.");
+      } else {
+        showToast("error", "Failed to save thresholds.");
+      }
+    } catch {
+      showToast("error", "Network error updating thresholds.");
+    } finally {
+      setSavingThresholds(false);
+    }
+  };
+
+  const handleClearAlerts = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/alerts`, { method: "DELETE" });
+      if (res.ok) {
+        setAlerts([]);
+        showToast("success", "SQLite incident log cleared.");
+      }
+    } catch {
+      showToast("error", "Failed to clear incident log.");
+    }
+  };
 
   const handleProcessAction = async (pid, name, action) => {
     try {
@@ -161,9 +224,9 @@ export default function App() {
     return sorted.slice(0, rowLimit);
   }, [metrics, searchQuery, sortConfig, rowLimit]);
 
-  const getSeverityColor = (val) => {
-    if (val >= 90) return "text-rose-400 border-rose-500/40 bg-rose-500/10";
-    if (val >= 75) return "text-amber-400 border-amber-500/40 bg-amber-500/10";
+  const getSeverityColor = (val, limit) => {
+    if (val >= limit) return "text-rose-400 border-rose-500/40 bg-rose-500/10";
+    if (val >= limit * 0.85) return "text-amber-400 border-amber-500/40 bg-amber-500/10";
     return "text-emerald-400 border-emerald-500/40 bg-emerald-500/10";
   };
 
@@ -184,12 +247,12 @@ export default function App() {
       {toast && (
         <div
           className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all ${
-            toast.type === "error"
+            toast.type === "error" || toast.type === "alert"
               ? "bg-rose-950/90 border-rose-500/50 text-rose-200"
               : "bg-emerald-950/90 border-emerald-500/50 text-emerald-200"
           }`}
         >
-          {toast.type === "error" ? (
+          {toast.type === "error" || toast.type === "alert" ? (
             <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -206,17 +269,26 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight">NetPulse Telemetry</h1>
-            <p className="text-xs text-slate-400">Real-Time OS Kernel, Process Control & Network Observability</p>
+            <p className="text-xs text-slate-400">
+              Real-Time OS Kernel, Process Control & SQLite Incident Engine
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              status.startsWith("Connected") ? "bg-emerald-400 animate-pulse" : "bg-rose-400"
-            }`}
-          />
-          <span className="text-slate-300">{status}</span>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
+            <Bell className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-slate-300">{alerts.length} Incidents</span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                status.startsWith("Connected") ? "bg-emerald-400 animate-pulse" : "bg-rose-400"
+              }`}
+            />
+            <span className="text-slate-300">{status}</span>
+          </div>
         </div>
       </header>
 
@@ -235,7 +307,12 @@ export default function App() {
               </div>
               <div className="mt-3 flex items-baseline justify-between">
                 <span className="text-3xl font-bold tabular-nums">{metrics.cpu.overall}%</span>
-                <span className={`text-xs px-2 py-0.5 rounded-md border ${getSeverityColor(metrics.cpu.overall)}`}>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-md border ${getSeverityColor(
+                    metrics.cpu.overall,
+                    thresholds.cpu
+                  )}`}
+                >
                   {metrics.cpu.per_core.length} Threads
                 </span>
               </div>
@@ -248,7 +325,12 @@ export default function App() {
               </div>
               <div className="mt-3 flex items-baseline justify-between">
                 <span className="text-3xl font-bold tabular-nums">{metrics.memory.percent}%</span>
-                <span className={`text-xs px-2 py-0.5 rounded-md border ${getSeverityColor(metrics.memory.percent)}`}>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-md border ${getSeverityColor(
+                    metrics.memory.percent,
+                    thresholds.memory
+                  )}`}
+                >
                   {metrics.memory.used_gb} / {metrics.memory.total_gb} GB
                 </span>
               </div>
@@ -286,6 +368,68 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          {/* Live Alert Thresholds Bar */}
+          <form
+            onSubmit={handleSaveThresholds}
+            className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-indigo-400" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Incident Alert Thresholds (Auto-Logged to SQLite)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-1.5 text-slate-400">
+                <span>CPU &gt;</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={thresholds.cpu}
+                  onChange={(e) => setThresholds({ ...thresholds, cpu: e.target.value })}
+                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                />
+                <span>%</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-slate-400">
+                <span>RAM &gt;</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={thresholds.memory}
+                  onChange={(e) => setThresholds({ ...thresholds, memory: e.target.value })}
+                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                />
+                <span>%</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-slate-400">
+                <span>DNS &gt;</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="5000"
+                  value={thresholds.dns_ms}
+                  onChange={(e) => setThresholds({ ...thresholds, dns_ms: e.target.value })}
+                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 tabular-nums focus:outline-none focus:border-indigo-500"
+                />
+                <span>ms</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingThresholds}
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer transition-colors"
+              >
+                {savingThresholds ? "Saving..." : "Apply Rules"}
+              </button>
+            </div>
+          </form>
 
           {/* Charts + Per-Core Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -361,7 +505,6 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {/* Search Input */}
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -373,7 +516,6 @@ export default function App() {
                   />
                 </div>
 
-                {/* Top 10 vs All (60) Toggle */}
                 <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
                   <button
                     onClick={() => setRowLimit(10)}
@@ -541,29 +683,100 @@ export default function App() {
             </table>
           </div>
 
-          {/* Active Network Connections (netstat) */}
-          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-            <h2 className="text-sm font-semibold text-slate-200 mb-3">
-              Active Established Sockets (netstat)
-            </h2>
-            <table className="w-full text-left text-xs">
-              <thead className="text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="py-2">Process</th>
-                  <th className="py-2">Local Address</th>
-                  <th className="py-2">Remote Endpoint</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                {metrics.network.connections.map((c, i) => (
-                  <tr key={i} className="hover:bg-slate-800/30">
-                    <td className="py-2 font-medium text-slate-200">{c.process}</td>
-                    <td className="py-2 text-slate-400">{c.local}</td>
-                    <td className="py-2 text-emerald-400">{c.remote}</td>
+          {/* Active Network Connections & SQLite Incident Log */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+              <h2 className="text-sm font-semibold text-slate-200 mb-3">
+                Active Established Sockets (netstat)
+              </h2>
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-2">Process</th>
+                    <th className="py-2">Local Address</th>
+                    <th className="py-2">Remote Endpoint</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                  {metrics.network.connections.map((c, i) => (
+                    <tr key={i} className="hover:bg-slate-800/30">
+                      <td className="py-2 font-medium text-slate-200">{c.process}</td>
+                      <td className="py-2 text-slate-400">{c.local}</td>
+                      <td className="py-2 text-emerald-400">{c.remote}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-amber-400" />
+                  <h2 className="text-sm font-semibold text-slate-200">
+                    SQLite Incident & Alert Log
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <a
+                    href={`${API_BASE}/api/alerts/export.csv`}
+                    download="netpulse_incidents.csv"
+                    className="flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </a>
+
+                  {alerts.length > 0 && (
+                    <button
+                      onClick={handleClearAlerts}
+                      className="flex items-center gap-1 text-xs text-slate-400 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {alerts.length === 0 ? (
+                <p className="text-xs text-slate-500 py-8 text-center">
+                  No threshold breaches logged yet. Lower a threshold above (e.g. RAM &gt; 10) to test live SQLite persistence.
+                </p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="py-2">Time</th>
+                      <th className="py-2">Severity</th>
+                      <th className="py-2">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                    {alerts.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-800/30">
+                        <td className="py-2 text-slate-400 whitespace-nowrap">
+                          {a.timestamp.split(" ")[1]}
+                        </td>
+                        <td className="py-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              a.severity === "CRITICAL"
+                                ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                                : "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                            }`}
+                          >
+                            {a.severity}
+                          </span>
+                        </td>
+                        <td className="py-2 text-slate-300">{a.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         </main>
       )}

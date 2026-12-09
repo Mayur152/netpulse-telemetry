@@ -1,12 +1,30 @@
 ﻿import asyncio
 import os
 import traceback
+from contextlib import asynccontextmanager
 import psutil
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from collector import get_system_metrics
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 
-app = FastAPI(title="NetPulse Telemetry & Process Control")
+from collector import get_system_metrics
+from database import (
+    init_db,
+    log_alert_if_needed,
+    get_recent_alerts,
+    clear_alerts,
+    export_alerts_csv,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="NetPulse Telemetry & Incident Engine", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -31,10 +49,75 @@ PROTECTED_PROCESS_NAMES = {
     "explorer.exe",
 }
 
+thresholds = {
+    "cpu": 80.0,
+    "memory": 85.0,
+    "dns_ms": 120.0,
+}
+
+
+class ThresholdConfig(BaseModel):
+    cpu: float
+    memory: float
+    dns_ms: float
+
+
+def evaluate_and_log_alerts(snapshot: dict) -> list[dict]:
+    triggered = []
+    cpu_val = snapshot.get("cpu", {}).get("overall", 0.0)
+    mem_val = snapshot.get("memory", {}).get("percent", 0.0)
+    dns_val = snapshot.get("network", {}).get("latency_ms")
+
+    a1 = log_alert_if_needed("CPU Utilization", cpu_val, thresholds["cpu"], "%")
+    a2 = log_alert_if_needed("Memory Usage", mem_val, thresholds["memory"], "%")
+    if a1:
+        triggered.append(a1)
+    if a2:
+        triggered.append(a2)
+    if dns_val is not None:
+        a3 = log_alert_if_needed("DNS Latency", dns_val, thresholds["dns_ms"], "ms")
+        if a3:
+            triggered.append(a3)
+    return triggered
+
 
 @app.get("/api/health")
 def health_check():
     return {"status": "online", "pid": os.getpid()}
+
+
+@app.get("/api/thresholds")
+def read_thresholds():
+    return thresholds
+
+
+@app.post("/api/thresholds")
+def update_thresholds(config: ThresholdConfig):
+    thresholds["cpu"] = config.cpu
+    thresholds["memory"] = config.memory
+    thresholds["dns_ms"] = config.dns_ms
+    return {"status": "updated", "thresholds": thresholds}
+
+
+@app.get("/api/alerts")
+def read_alerts():
+    return {"alerts": get_recent_alerts()}
+
+
+@app.delete("/api/alerts")
+def delete_alerts():
+    clear_alerts()
+    return {"status": "cleared"}
+
+
+@app.get("/api/alerts/export.csv")
+def download_alerts_csv():
+    csv_data = export_alerts_csv()
+    return PlainTextResponse(
+        content=csv_data,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=netpulse_incidents.csv"},
+    )
 
 
 @app.post("/api/process/{pid}/{action}")
@@ -82,6 +165,11 @@ async def telemetry_websocket(websocket: WebSocket):
     try:
         while True:
             snapshot = await asyncio.to_thread(get_system_metrics)
+            triggered = await asyncio.to_thread(evaluate_and_log_alerts, snapshot)
+
+            snapshot["thresholds"] = thresholds
+            snapshot["new_alerts"] = triggered
+
             await websocket.send_json(snapshot)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
