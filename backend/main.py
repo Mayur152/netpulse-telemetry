@@ -14,6 +14,10 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from collector import get_system_metrics
+
+from anomaly import TelemetryAnomalyDetector
+
+_anomaly_detector = TelemetryAnomalyDetector()
 from database import (
     init_db,
     get_alerts_enabled,
@@ -173,6 +177,29 @@ def persist_and_evaluate(snapshot: dict) -> list[dict]:
     return triggered
 
 
+
+class AnomalyToggleConfig(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/anomaly/toggle")
+def toggle_anomaly(config: AnomalyToggleConfig):
+    _anomaly_detector.set_enabled(config.enabled)
+    return _anomaly_detector.get_status_payload()
+
+
+@app.post("/api/anomaly/start")
+def start_anomaly():
+    _anomaly_detector.start()
+    return _anomaly_detector.get_status_payload()
+
+
+@app.post("/api/anomaly/stop")
+def stop_anomaly():
+    _anomaly_detector.stop()
+    return _anomaly_detector.get_status_payload()
+
+
 @app.get("/api/health")
 def health_check():
     return {"status": "online", "pid": os.getpid()}
@@ -318,6 +345,7 @@ async def telemetry_websocket(websocket: WebSocket):
             snapshot["history_enabled"] = history_state["enabled"]
             snapshot["new_alerts"] = triggered
 
+            snapshot["anomaly"] = _anomaly_detector.score(snapshot)
             await websocket.send_json(snapshot)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:

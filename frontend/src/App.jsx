@@ -27,6 +27,8 @@ import {
   ShieldAlert,
   Layers,
   Radio,
+  Sparkles,
+  Square,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -52,6 +54,8 @@ const PROTO_COLORS = {
   "UDP Other": "bg-sky-400",
   "TCP Other": "bg-slate-400",
 };
+
+const ANOMALY_ORDER = ["overall", "cpu", "ram", "down_kbps", "up_kbps", "dns_ms", "pps"];
 
 const TelemetryChart = memo(function TelemetryChart({
   chartMode,
@@ -290,6 +294,48 @@ export default function App() {
     setChartMode(mode);
     if (mode !== "live") {
       fetchStoredHistory(mode);
+    }
+  };
+
+  const handleToggleAnomaly = async (nextEnabled) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/anomaly/toggle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (res.ok) {
+        showToast(
+          "success",
+          nextEnabled
+            ? "Anomaly engine ON — click Start to run a fresh 25s baseline."
+            : "Anomaly engine OFF — baseline cleared."
+        );
+      }
+    } catch {
+      showToast("error", "Failed to toggle anomaly engine.");
+    }
+  };
+
+  const handleStartAnomaly = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/anomaly/start`, { method: "POST" });
+      if (res.ok) {
+        showToast("success", "Baseline calibration started (25 seconds).");
+      }
+    } catch {
+      showToast("error", "Failed to start anomaly calibration.");
+    }
+  };
+
+  const handleStopAnomaly = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/anomaly/stop`, { method: "POST" });
+      if (res.ok) {
+        showToast("success", "Anomaly baseline/monitoring stopped.");
+      }
+    } catch {
+      showToast("error", "Failed to stop anomaly engine.");
     }
   };
 
@@ -596,6 +642,24 @@ export default function App() {
 
   const activeChartData = chartMode === "live" ? liveHistory : storedHistory;
   const dpi = metrics?.dpi || { status: "unavailable", protocols: [], top_talkers: [], pps: 0 };
+  const anomaly = metrics?.anomaly || {
+    enabled: false,
+    running: false,
+    state: "off",
+    overall_score: 0,
+    overall_level: "off",
+    samples: 0,
+    warmup_target: 25,
+    metrics: {},
+  };
+
+  const getAnomalyBadgeStyle = (level) => {
+    if (level === "anomaly") return "bg-rose-500/15 border-rose-500/40 text-rose-300";
+    if (level === "elevated") return "bg-amber-500/15 border-amber-500/40 text-amber-300";
+    if (level === "normal") return "bg-emerald-500/15 border-emerald-500/30 text-emerald-300";
+    if (level === "warming_up") return "bg-indigo-500/15 border-indigo-500/40 text-indigo-300";
+    return "bg-slate-900 border-slate-800 text-slate-400";
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 font-sans">
@@ -626,12 +690,12 @@ export default function App() {
           <div>
             <h1 className="text-xl font-bold tracking-tight">NetPulse Telemetry</h1>
             <p className="text-xs text-slate-400">
-              Real-Time OS Kernel, Deep Packet Inspection & SQLite Incident Engine
+              Real-Time OS Kernel, Per-Parameter Anomaly Detection, DPI & SQLite Incident Engine
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={scrollToIncidentLog}
@@ -727,6 +791,177 @@ export default function App() {
                 </span>
                 <span className="text-xs text-slate-400">TCP/53</span>
               </div>
+            </div>
+          </div>
+
+          {/* Per-Parameter Behavioral Anomaly Engine with ON/OFF + Start / Stop Baseline Controls */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Sparkles
+                  className={`w-4 h-4 ${
+                    anomaly.enabled ? "text-indigo-400" : "text-slate-500"
+                  }`}
+                />
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                      Per-Parameter Behavioral Anomaly Detection
+                    </h2>
+
+                    {/* ON / OFF Switch */}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={anomaly.enabled}
+                      onClick={() => handleToggleAnomaly(!anomaly.enabled)}
+                      title={
+                        anomaly.enabled
+                          ? "Turn OFF to stop and reset the learned baseline"
+                          : "Turn ON to enable baseline learning & anomaly scoring"
+                      }
+                      className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold transition-all cursor-pointer ${
+                        anomaly.enabled
+                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                          : "bg-slate-950 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-3.5 flex items-center rounded-full p-0.5 transition-colors ${
+                          anomaly.enabled ? "bg-emerald-500" : "bg-slate-700"
+                        }`}
+                      >
+                        <span
+                          className={`bg-white w-2.5 h-2.5 rounded-full shadow transform transition-transform ${
+                            anomaly.enabled ? "translate-x-3.5" : "translate-x-0"
+                          }`}
+                        />
+                      </span>
+                      <span>{anomaly.enabled ? "ON" : "OFF"}</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {!anomaly.enabled
+                      ? "Engine is OFF. Turn ON, then click Start to record a fresh 25-second baseline."
+                      : anomaly.state === "warming_up"
+                      ? `Learning normal baseline across all 6 parameters (${anomaly.samples}/${anomaly.warmup_target}s)...`
+                      : anomaly.state === "monitoring"
+                      ? `Active monitoring (${anomaly.samples} baseline samples) — Overall Anomaly: ${anomaly.overall_score}%`
+                      : anomaly.state === "stopped"
+                      ? `Stopped (${anomaly.samples}/${anomaly.warmup_target}s recorded). Click Start to run baseline again.`
+                      : "Ready — click Start to begin 25-second baseline reading."}
+                  </p>
+                </div>
+              </div>
+
+              {/* Start & Stop Controls */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleStartAnomaly}
+                  disabled={!anomaly.enabled || anomaly.running}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {anomaly.state === "stopped" ? "Restart Baseline (25s)" : "Start (25s Baseline)"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStopAnomaly}
+                  disabled={
+                    !anomaly.enabled ||
+                    !anomaly.running ||
+                    anomaly.state === "monitoring" ||
+                    (anomaly.samples ?? 0) >= (anomaly.warmup_target ?? 25)
+                  }
+                  title={
+                    anomaly.state === "monitoring" || (anomaly.samples ?? 0) >= (anomaly.warmup_target ?? 25)
+                      ? "Baseline complete ? Stop is only available while baseline calibration is running"
+                      : "Stop baseline calibration"
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  Stop
+                </button>
+              </div>
+            </div>
+
+            {/* Overall + 6 Individual Parameter Anomaly Cards */}
+            <div
+              className={`grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 transition-opacity ${
+                anomaly.enabled ? "opacity-100" : "opacity-45"
+              }`}
+            >
+              {ANOMALY_ORDER.map((key) => {
+                const isOverall = key === "overall";
+                const item = isOverall
+                  ? {
+                      label: "Overall",
+                      unit: "%",
+                      value: anomaly.overall_score ?? 0,
+                      baseline: null,
+                      z_score: null,
+                      score: anomaly.overall_score ?? 0,
+                      level: anomaly.overall_level || "idle",
+                    }
+                  : anomaly.metrics?.[key] || {
+                      label: key.toUpperCase(),
+                      unit: "",
+                      value: 0,
+                      baseline: null,
+                      z_score: 0,
+                      score: 0,
+                      level: "idle",
+                    };
+
+                const showSubtext = isOverall
+                  ? anomaly.state === "monitoring"
+                    ? `${anomaly.model || "statistical"} score`
+                    : "Combined anomaly"
+                  : item.baseline !== null
+                  ? `Base: ~${item.baseline} (z=${item.z_score})`
+                  : "No baseline yet";
+
+                return (
+                  <div
+                    key={key}
+                    className={`rounded-xl p-3 flex flex-col justify-between gap-2 tabular-nums border ${
+                      isOverall
+                        ? "bg-indigo-950/25 border-indigo-500/30"
+                        : "bg-slate-950/80 border-slate-800/90"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border uppercase ${getAnomalyBadgeStyle(
+                          item.level
+                        )}`}
+                      >
+                        {item.level === "warming_up"
+                          ? `${anomaly.samples}/${anomaly.warmup_target}s`
+                          : item.level === "idle" || item.level === "off"
+                          ? "OFF"
+                          : `${item.score}%`}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-base font-bold text-slate-100">
+                        {item.value}{" "}
+                        <span className="text-[11px] font-normal text-slate-400">{item.unit}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={showSubtext}>
+                        {showSubtext}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
