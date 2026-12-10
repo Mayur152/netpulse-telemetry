@@ -1,4 +1,4 @@
-﻿import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Cpu,
@@ -40,7 +40,7 @@ import {
   CartesianGrid,
 } from "recharts";
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = window.location.port === "5173" ? "http://127.0.0.1:8000" : window.location.origin;
 const DEFAULT_THRESHOLDS = { cpu: 80, memory: 85, dns_ms: 120, enabled: false };
 
 const PROTO_COLORS = {
@@ -370,7 +370,8 @@ export default function App() {
     let isMounted = true;
 
     const connect = () => {
-      ws = new WebSocket("ws://127.0.0.1:8000/ws/telemetry");
+      const wsUrl = window.location.port === "5173" ? "ws://127.0.0.1:8000/ws/telemetry" : `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws/telemetry`;
+      ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
         if (isMounted) setStatus("Connected (Live 1s)");

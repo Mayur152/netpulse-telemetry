@@ -1,10 +1,15 @@
-﻿import csv
+from pathlib import Path
+import sys
+import csv
 import io
 import sqlite3
 import time
 from datetime import datetime
 
-DB_PATH = "netpulse.db"
+if getattr(sys, "frozen", False):
+    DB_PATH = str(Path(sys.executable).resolve().parent / "netpulse.db")
+else:
+    DB_PATH = str(Path(__file__).resolve().parent / "netpulse.db")
 _last_alert_time: dict[str, float] = {}
 _last_sample_time: float = 0.0
 

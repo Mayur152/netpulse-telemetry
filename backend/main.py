@@ -1,4 +1,8 @@
-﻿import asyncio
+import sys
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+import asyncio
 import json
 import os
 import socket
@@ -367,3 +371,25 @@ async def telemetry_websocket(websocket: WebSocket):
         pass
     except Exception:
         traceback.print_exc()
+# --- Bundled Frontend Static Serving ---
+_BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+_FRONTEND_DIST = _BASE_DIR / "frontend" / "dist"
+print(f"[NetPulse] Frontend dist: {_FRONTEND_DIST} (exists={_FRONTEND_DIST.exists()})", flush=True)
+
+if _FRONTEND_DIST.exists():
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    @app.get("/")
+    async def serve_index():
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))
+
+    @app.get("/{full_path:path}")
+    async def serve_spa_fallback(full_path: str):
+        if full_path.startswith(("api/", "ws/", "metrics", "docs", "redoc", "openapi.json")):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (_FRONTEND_DIST / full_path).resolve()
+        if candidate.is_file() and _FRONTEND_DIST.resolve() in candidate.parents:
+            return FileResponse(str(candidate))
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))
