@@ -371,6 +371,17 @@ async def telemetry_websocket(websocket: WebSocket):
         pass
     except Exception:
         traceback.print_exc()
+
+
+@app.get("/api/snapshot")
+async def live_snapshot():
+    snap = _latest_snapshot_cache
+    if snap is None:
+        snap = await asyncio.to_thread(get_system_metrics)
+        snap["anomaly"] = _anomaly_detector.score(snap)
+    return snap
+
+
 # --- Bundled Frontend Static Serving ---
 _BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 _FRONTEND_DIST = _BASE_DIR / "frontend" / "dist"
